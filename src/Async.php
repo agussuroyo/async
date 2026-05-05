@@ -176,6 +176,7 @@ class Async implements ProcessManager
                 /** @var \Throwable $rebuilt */
                 $rebuilt = new $class($fullMessage, $code);
                 return $rebuilt;
+                // @phpstan-ignore-next-line catch.neverThrown — TypeError from arity/type mismatch on dynamic constructor is real
             } catch (\Throwable $_) {
                 // Constructor incompatible — fall through to generic wrapper.
             }

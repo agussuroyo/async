@@ -93,12 +93,14 @@ class Channel
 
     private function readExact(int $n): ?string
     {
-        if ($n === 0) {
+        if ($n <= 0) {
             return '';
         }
         $buf = '';
         while (strlen($buf) < $n) {
             $remaining = $n - strlen($buf);
+            // Loop guard guarantees $remaining >= 1; assert reassures phpstan.
+            assert($remaining >= 1);
             $chunk = fread($this->stream, $remaining);
             if ($chunk === false) {
                 throw new \RuntimeException('Failed to read from Channel');
