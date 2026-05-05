@@ -108,6 +108,29 @@ class AsyncTest extends \PHPUnit\Framework\TestCase
         $this->assertEmpty($idsProperty->getValue($async), "Process list should be empty after all processes finish");
     }
 
+    public function testRunReturnsValueViaFuture()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $future = $async->run(function () {
+            return 7 * 6;
+        });
+
+        $this->assertInstanceOf(\AgusSuroyo\Async\Future::class, $future);
+        $this->assertSame(42, $future->await(), 'await() should return the child callback return value');
+    }
+
+    public function testRunReturnsArrayValueViaFuture()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $future = $async->run(function () {
+            return ['a' => 1, 'b' => [2, 3]];
+        });
+
+        $this->assertSame(['a' => 1, 'b' => [2, 3]], $future->await());
+    }
+
     private function put($filename = '0', $string = ''): bool
     {
         $directory = dirname($filename);
