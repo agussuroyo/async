@@ -144,6 +144,39 @@ class AsyncTest extends \PHPUnit\Framework\TestCase
         $future->await();
     }
 
+    public function testMultipleFuturesResolveIndependently()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $futures = [];
+        for ($i = 1; $i <= 5; $i++) {
+            $futures[] = $async->run(function () use ($i) {
+                // Vary delay so completion order != submission order
+                usleep((6 - $i) * 50_000);
+                return $i * 10;
+            });
+        }
+
+        $results = array_map(function ($f) { return $f->await(); }, $futures);
+        $this->assertSame([10, 20, 30, 40, 50], $results, 'futures must resolve in submission order regardless of completion order');
+    }
+
+    public function testMixedSuccessAndFailureFutures()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $ok = $async->run(function () { return 'success'; });
+        $fail = $async->run(function () { throw new \RuntimeException('nope'); });
+        $ok2 = $async->run(function () { return 'also ok'; });
+
+        $this->assertSame('success', $ok->await());
+        $this->assertSame('also ok', $ok2->await());
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/nope/');
+        $fail->await();
+    }
+
     public function testChildExceptionPreservesClassWhenReconstructable()
     {
         $async = new \AgusSuroyo\Async\Async();
