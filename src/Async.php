@@ -51,10 +51,14 @@ class Async implements ProcessManager
         }
 
         if ($pid === 0) {
-            // Child: discard parent end, run callback, ship result, exit.
+            // Child: discard parent end, run callback, ship result/error, exit.
             $parentEnd->close();
-            $result = call_user_func($callback);
-            $childEnd->send(['ok' => $result]);
+            try {
+                $result = call_user_func($callback);
+                $childEnd->send(['ok' => $result]);
+            } catch (\Throwable $e) {
+                $childEnd->send(['err' => self::serializeException($e)]);
+            }
             $childEnd->close();
             exit(0);
         }
@@ -126,6 +130,8 @@ class Async implements ProcessManager
 
         if (is_array($payload) && array_key_exists('ok', $payload)) {
             $future->resolveValue($payload['ok']);
+        } elseif (is_array($payload) && array_key_exists('err', $payload) && is_array($payload['err'])) {
+            $future->resolveError(self::deserializeException($payload['err']));
         } else {
             $future->resolveError(
                 new \RuntimeException('Child closed channel without sending a result')
@@ -133,6 +139,51 @@ class Async implements ProcessManager
         }
 
         $this->cleanup($pid);
+    }
+
+    /**
+     * @return array{class: string, message: string, code: int|string, file: string, line: int, trace: string}
+     */
+    private static function serializeException(\Throwable $e): array
+    {
+        return [
+            'class' => get_class($e),
+            'message' => $e->getMessage(),
+            'code' => $e->getCode(),
+            'file' => $e->getFile(),
+            'line' => $e->getLine(),
+            'trace' => $e->getTraceAsString(),
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    private static function deserializeException(array $data): \Throwable
+    {
+        $class = is_string($data['class'] ?? null) ? $data['class'] : '';
+        $message = is_string($data['message'] ?? null) ? $data['message'] : '';
+        $rawCode = $data['code'] ?? 0;
+        $code = is_int($rawCode) ? $rawCode : 0;
+        $file = is_string($data['file'] ?? null) ? $data['file'] : '';
+        $line = is_int($data['line'] ?? null) ? $data['line'] : 0;
+        $trace = is_string($data['trace'] ?? null) ? $data['trace'] : '';
+
+        $fullMessage = sprintf("%s\n[child %s:%d]\n%s", $message, $file, $line, $trace);
+
+        if ($class !== '' && (is_subclass_of($class, \Throwable::class) || $class === \Exception::class || $class === \Error::class)) {
+            try {
+                /** @var \Throwable $rebuilt */
+                $rebuilt = new $class($fullMessage, $code);
+                return $rebuilt;
+            } catch (\Throwable $_) {
+                // Constructor incompatible — fall through to generic wrapper.
+            }
+        }
+
+        return new \RuntimeException(
+            sprintf('[%s] %s', $class !== '' ? $class : 'Throwable', $fullMessage)
+        );
     }
 
     private function cleanup(int $pid): void

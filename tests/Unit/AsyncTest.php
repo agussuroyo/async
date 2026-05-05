@@ -131,6 +131,36 @@ class AsyncTest extends \PHPUnit\Framework\TestCase
         $this->assertSame(['a' => 1, 'b' => [2, 3]], $future->await());
     }
 
+    public function testRunRethrowsChildException()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $future = $async->run(function () {
+            throw new \RuntimeException('boom from child');
+        });
+
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessageMatches('/boom from child/');
+        $future->await();
+    }
+
+    public function testChildExceptionPreservesClassWhenReconstructable()
+    {
+        $async = new \AgusSuroyo\Async\Async();
+
+        $future = $async->run(function () {
+            throw new \LogicException('bad state');
+        });
+
+        try {
+            $future->await();
+            $this->fail('await should have rethrown');
+        } catch (\Throwable $e) {
+            $this->assertInstanceOf(\LogicException::class, $e, 'class should round-trip when reconstructable');
+            $this->assertStringContainsString('bad state', $e->getMessage());
+        }
+    }
+
     private function put($filename = '0', $string = ''): bool
     {
         $directory = dirname($filename);
