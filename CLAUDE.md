@@ -41,6 +41,11 @@ The container builds against `PHP_VERSION=7.4` by default (`docker-compose.yml`)
 - Exceptions thrown inside the callback are caught in the child, serialized as plain scalars (`class/message/code/file/line/trace`), and reconstructed best-effort in the parent. If the original class's constructor isn't `(string $msg, int $code)`-compatible, the exception is wrapped as `RuntimeException`. Original child file/line/trace are appended to the message.
 - The result payload must be `serialize()`-safe. PDO connections, socket resources, etc., cannot cross the channel — return scalars/arrays/value objects only.
 
+## Commit conventions
+
+- Use Conventional Commits (`feat:`, `fix:`, `chore:`, `feat!:` for breaking, …) — semantic-release parses them.
+- **Do not** add Claude session URLs, `Co-authored-by:` trailers, or any AI-attribution lines to commit messages. Plain Conventional Commits only.
+
 ## Release flow
 
 `master` is release-managed by `semantic-release` (`.releaserc`, deploy job in `ci.yml`). Commits merged to `master` are parsed by `@semantic-release/commit-analyzer`, so use Conventional Commits (`feat:`, `fix:`, `chore:`, …) when you want a release to be cut. Note `composer.json` also pins a `version` field — semantic-release publishes GitHub releases but does not edit that file, so bump it manually if a consumer relies on it.
