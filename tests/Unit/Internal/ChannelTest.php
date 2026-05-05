@@ -51,12 +51,14 @@ class ChannelTest extends \PHPUnit\Framework\TestCase
         $b->close();
     }
 
-    public function testTransfersLargePayloadAcrossMultipleReads(): void
+    public function testTransfersMultiKilobytePayload(): void
     {
         [$a, $b] = Channel::pair();
 
-        // Bigger than typical pipe buffer to force readExact to loop
-        $payload = str_repeat('x', 200_000);
+        // 32 KB fits comfortably in every reasonable Unix-socket send buffer
+        // so a same-process send/receive doesn't deadlock; still large enough
+        // that fread/fwrite chunking is exercised on at least some hosts.
+        $payload = str_repeat('x', 32_000);
         $a->send($payload);
         $this->assertSame($payload, $b->receive());
 
