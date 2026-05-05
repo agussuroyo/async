@@ -20,7 +20,7 @@ docker compose exec php vendor/bin/phpunit --filter testProcessCleanup   # run a
 
 The container builds against `PHP_VERSION=7.4` by default (`docker-compose.yml`); change the build arg to test against another version locally — CI runs the matrix 7.4 / 8.0 / 8.1 / 8.2 / 8.3 / 8.4 (`.github/workflows/ci.yml`).
 
-`composer test` and `composer analyse` are the two gates CI enforces; both must pass before the deploy job runs.
+`composer test` and `composer analyse` are the two gates CI enforces; both must pass before the deploy job runs. PHPStan is configured for level 8 via `phpstan.neon`.
 
 ## Test setup gotcha
 
@@ -28,17 +28,18 @@ The container builds against `PHP_VERSION=7.4` by default (`docker-compose.yml`)
 
 ## Architecture
 
-Three files, one responsibility each:
-
-- **`src/Contracts/ProcessManager.php`** — the public contract: `run(callable)` and `wait()`. New implementations (e.g. a non-forking fallback) should target this interface so consumers stay decoupled from `pcntl`.
-- **`src/Async.php`** — the only concrete implementation. Forks on each `run()` call, throttles by busy-waiting in `waitForChild()` (non-blocking `pcntl_waitpid` with `WNOHANG` plus a 5 ms `usleep` to avoid pegging a core), and tracks live PIDs in `$ids`. Default concurrency is `SystemInfo::getCpuCores() * 2`; override via constructor or `max()`.
+- **`src/Contracts/ProcessManager.php`** — the public contract: `run(callable): Future` and `wait()`. New implementations (e.g. a non-forking fallback for Windows / php-fpm) should target this interface.
+- **`src/Async.php`** — the concrete fork-based implementation. Each `run()` opens a `Channel` socket pair, forks, runs the callback in the child, and ships either `['ok' => $value]` or `['err' => $serializedThrowable]` back to the parent. The parent's `pump()` uses `stream_select` (50 ms timeout) to multiplex reads across all live children, decoding one payload per ready stream and resolving the matching `Future`. Default concurrency is `SystemInfo::getCpuCores() * 2`; override via constructor or `max()`.
+- **`src/Future.php`** — pending result of one `run()` call. `await()` blocks while invoking the pump callback supplied by `Async`, then returns the resolved value or rethrows the resolved error. `resolveValue` / `resolveError` are part of the internal contract — `Async` is the only thing that should call them.
+- **`src/Internal/Channel.php`** — Unix-socket IPC with 4-byte big-endian length-prefixed `serialize()` framing. `readExact()` loops until N bytes or surfaces clean EOF as null / mid-message close as a throw.
 - **`src/Utils/SystemInfo.php`** — OS-aware CPU detection (`nproc` on POSIX, `wmic` on Windows). Returns `max(1, …)` so the throttle never collapses to zero.
 
-Forking implications worth keeping in mind when changing `Async::run`:
+### Forking and IPC implications
 
-- Code after `pcntl_fork()` runs in **both** processes; the child branch must `exit` (it does, right after `call_user_func`) or it will continue executing the parent's loop.
-- The parent only stores the PID; it never receives return values from the child. Any data the caller needs back has to go through a side channel (file, socket, shared memory).
-- Exceptions thrown inside the callback die with the child and are invisible to the parent.
+- Code after `pcntl_fork()` runs in **both** processes; the child branch must `exit` (it does, after sending its result) or it would continue executing the parent's scheduling loop.
+- Return values cross the fork via the per-task `Channel`. There is **no** event-loop integration; the cooperative pump runs inside `wait()` and `Future::await()`.
+- Exceptions thrown inside the callback are caught in the child, serialized as plain scalars (`class/message/code/file/line/trace`), and reconstructed best-effort in the parent. If the original class's constructor isn't `(string $msg, int $code)`-compatible, the exception is wrapped as `RuntimeException`. Original child file/line/trace are appended to the message.
+- The result payload must be `serialize()`-safe. PDO connections, socket resources, etc., cannot cross the channel — return scalars/arrays/value objects only.
 
 ## Release flow
 
